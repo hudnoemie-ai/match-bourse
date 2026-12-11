@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>Mon match bourse</title>
+<meta name="claude:search" content="Carnet d'analyse d'actions avec des feux par règle, un portefeuille en argent fictif comparé à un ETF mondial et un journal de pronostics. Les chiffres sont saisis à la main. Interface claire pensée pour téléphone.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Space+Grotesk:wght@700&display=swap">
+<style>
+:root{color-scheme:light}*{box-sizing:border-box}
+body{margin:0;background:#f4f6fb;color:#14213d;font:15px/1.45 Inter,system-ui,sans-serif}
+main{max-width:520px;margin:0 auto;padding:20px 16px 96px;display:flex;flex-direction:column;gap:12px}
+h1{font:700 30px/1.15 'Space Grotesk',sans-serif;margin:0}h2{font-size:16px;margin:8px 0 0}p{margin:0}
+.c{background:#fff;border-radius:18px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.m{color:#44506b;font-size:13px}.r{display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap}
+button,input,select,textarea{font:inherit;color:inherit;min-height:44px;border-radius:12px;border:1px solid #c5ccdd;background:#fff;padding:8px 12px}
+input,select,textarea{width:100%}label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600}
+button{cursor:pointer;font-weight:700}.p{background:#1d4ed8;color:#fff;border-color:#1d4ed8}
+.l{flex:none;width:30px;height:30px;border-radius:50%;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700}
+.big{font-size:32px;font-weight:700}.w{background:#fde8b0}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;gap:4px;background:#fff;padding:8px 8px calc(8px + env(safe-area-inset-bottom));justify-content:center}
+nav a{flex:1;max-width:128px;text-align:center;padding:12px 0;border-radius:14px;text-decoration:none;color:#44506b;font-weight:700}
+nav a.on{background:#14213d;color:#fff}
+</style></head><body>
+<main id="app"></main><nav id="nav"></nav>
+<script>
+const KEY='bourse-v1';
+const EU=['Schneider Electric','ASML','L’Oréal','LVMH','Air Liquide','Hermès','Legrand','SAP','Dassault Systèmes','Novo Nordisk'];
+const US=['Microsoft','Apple','Alphabet','Nvidia','Visa','Mastercard','Costco','Coca-Cola','Johnson & Johnson','Texas Instruments'];
+const P={b:'Buffett',o:'O’Neil',p:'Pépites'};
+// [id, nom, clé, type, seuil, aide]  types: min, gt, max, low (vs référence), high (vs référence), yn, vision
+const RULES={
+b:[['cap','Taille (millions $)',0,'min',1000],['op','Années de bénéfice d’exploitation positif sur 7',1,'min',7],['roe','ROE le plus faible des 3 dernières années (%)',1,'gt',15],['dette','Dette / fonds propres',1,'low',0,'médiane du secteur'],['mop','Marge d’exploitation (%)',0,'high',0,'médiane du secteur'],['mn','Marge nette (%)',0,'high',0,'médiane du secteur'],['val','Sur 5 ans, le cours a monté plus que la valeur comptable',0,'yn'],['comp','Je sais expliquer son activité en deux phrases',1,'yn'],['prix','Prix / trésorerie générée',1,'low',0,'sa moyenne sur 5 ans']],
+o:[['c','Bénéfice par action du trimestre, sur un an (%)',1,'min',18],['ventes','Ventes en hausse de 25 % ou en accélération sur 3 trimestres',0,'yn'],['a','Bénéfice annuel par action, par an (%)',1,'min',25],['a3','Bénéfice annuel en hausse les 3 dernières années',1,'yn'],['roe','ROE (%)',0,'min',17],['n','Nouveauté ET nouveau sommet après une pause',1,'yn'],['s','Peu de dette, rachats d’actions, dirigeants actionnaires',0,'yn'],['l','Force relative (sur 100, à estimer)',1,'min',80],['i','Investisseurs institutionnels (nombre, en hausse)',0,'min',20],['mk','Le marché global est en hausse',1,'yn']],
+p:[['cap','Taille (millions $)',1,'max',2000],['g','Croissance du bénéfice par an (%)',1,'min',20],['peg','PER ÷ (croissance + dividende)',0,'max',0.5],['per','PER actuel',0,'low',0,'sa moyenne sur 5 ans'],['dettes','Total des dettes / actifs (%)',1,'low',0,'norme du secteur'],['vision','La vision en trois phrases',1,'vision']]};
+const fresh=()=>({capital:10000,etf:null,co:[...EU.map(n=>({n,r:'Europe',v:{}})),...US.map(n=>({n,r:'États-Unis',v:{}}))],pos:[],pr:[]});
+let S=fresh(),saveOk=true;try{const x=JSON.parse(localStorage.getItem(KEY));if(x&&x.co)S=x}catch(e){saveOk=false}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){saveOk=false}};
+let tab='match',cur=null,prof='b',msg='',armed=null;
+const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const num=x=>{if(x===undefined||x===null||String(x).trim()==='')return null;const v=Number(String(x).replace(',','.').replace(/\s/g,''));return isFinite(v)?v:null};
+let D={co:{},erreurs:{}},loaded=false;
+const auto=(co,k)=>D.co[co.n]?.v[k];
+const typed=(co,k)=>co.v[k]!==undefined&&String(co.v[k]).trim()!=='';
+const value=(co,k)=>typed(co,k)?co.v[k]:(auto(co,k)??'');
+function light(co,rule){const[id,,,type,t]=rule,v=value(co,prof+'.'+id),ref=co.v[prof+'.'+id+'.ref'];
+ if(type==='vision')return(co.why||[]).filter(s=>s&&s.trim()).length===3?'v':'g';
+ if(type==='yn')return v==='oui'?'v':v==='non'?'r':'g';
+ const x=num(v);if(x===null)return'g';
+ if(type==='min')return x>=t?'v':x>=t*.9&&t!==7?'o':'r';
+ if(type==='gt')return x>t?'v':x>=t*.9?'o':'r';
+ if(type==='max')return(id==='cap'?x<t:x<=t)?'v':x<=t*1.1?'o':'r';
+ const m=num(ref);if(m===null)return'g';const tol=Math.abs(m)*.1;
+ if(type==='low')return x<m?'v':x<=m+tol?'o':'r';
+ return x>m?'v':x>=m-tol?'o':'r'}
+const L={v:['✓','#146c43','Respectée'],o:['!','#8a5300','Limite'],r:['✕','#b42318','Non respectée'],g:['?','#5b6475','Donnée absente']};
+const dot=k=>`<span class="l" role="img" aria-label="${L[k][2]}" style="background:${L[k][1]}">${L[k][0]}</span>`;
+function verdict(co,p){const keep=prof;prof=p;const rs=RULES[p].map(r=>[r,light(co,r)]);prof=keep;
+ const known=rs.filter(x=>x[1]!=='g').length,keys=rs.filter(x=>x[0][2]);
+ return{g:rs.filter(x=>x[1]==='v').length,o:rs.filter(x=>x[1]==='o').length,x:rs.filter(x=>x[1]==='r').length,known,total:rs.length,ok:keys.every(x=>x[1]==='v'),red:keys.filter(x=>x[1]==='r').map(x=>x[0][1])}}
+const price=(l,id,v)=>`<label>${l}<input id="${id}" inputmode="decimal" value="${esc(v??'')}"></label>`;
+const ret=(list,k0,k1,now)=>{let a=0,b=0;for(const p of list){const e=p[k1]??now(p);if(!e||!p[k0])continue;a+=p.amt;b+=p.amt*e/p[k0]}return a?(b/a-1)*100:null};
+const pct=x=>x===null?'—':(x>=0?'+':'')+x.toFixed(1).replace('.',',')+' %';
+function match(){const me=ret(S.pos,'buy','sell',p=>p.now),mk=ret(S.pos,'etfBuy','etfSell',()=>S.etf);
+ const open=S.pos.filter(p=>!p.sell);
+ return`<h1>Ton match</h1><p class="m">Argent fictif. Cours saisis à la main, frais et devises non comptés.</p>
+ <div class="c" data-live="s"><div class="r"><div><b style="color:#1d4ed8">Tes choix</b><div class="big">${pct(me)}</div></div><div><b class="m">ETF mondial</b><div class="big">${pct(mk)}</div></div></div>
+ <p><b>${me===null||mk===null?'Ajoute une première position pour lancer le match.':me>mk?'Tu mènes. Trop tôt pour crier victoire.':me<mk?'Le marché mène. Rien de joué.':'Égalité.'}</b></p></div>
+ <div class="c">${price('Cours actuel de l’ETF mondial','etf',S.etf)}${price('Capital fictif total','cap',S.capital)}</div>
+ <h2>Positions ouvertes</h2>${open.map(p=>{const i=S.pos.indexOf(p);return`<div class="c"><div class="r"><b>${esc(p.n)}</b><span class="m">${P[p.p]} · ${p.amt} fictifs</span></div><p data-live="p${i}">${pct(p.now?(p.now/p.buy-1)*100:null)} depuis l’achat à ${p.buy}</p>${price('Cours actuel','now'+i,p.now)}<button data-a="sell" data-i="${i}">Vendre au cours actuel</button></div>`}).join('')||'<p class="m">Aucune.</p>'}
+ <h2>Acheter en fictif</h2><div class="c"><label>Entreprise<select id="bn">${S.co.map(c=>`<option>${esc(c.n)}</option>`).join('')}</select></label><label>Profil<select id="bp">${Object.entries(P).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label>${price('Montant investi','ba')}${price('Cours d’achat','bc')}<button class="p" data-a="buy">Acheter</button></div>
+ <h2>Sauvegarde</h2><div class="c"><p class="m">Tes données restent dans ce navigateur. Copie ce texte de temps en temps pour ne rien perdre.</p><textarea id="bk" data-live="bk" rows="3" aria-label="Sauvegarde">${esc(JSON.stringify(S))}</textarea><button data-a="imp">Restaurer le texte ci-dessus</button></div>`}
+function actions(){if(cur!==null)return fiche();
+ return`<h1>Actions</h1><p class="m">Liste de test, pas des conseils d’achat.</p><p class="c w">${status()}</p>
+ <div class="c"><b>Ajouter une pépite</b><label>Entreprise<input id="pn"></label><label>Quel problème résout-elle ?<textarea id="w0"></textarea></label><label>Pourquoi elle ?<textarea id="w1"></textarea></label><label>Qu’est-ce qui prouverait que tu as tort ?<textarea id="w2"></textarea></label><button class="p" data-a="add">Enregistrer la pépite</button></div>
+ ${S.co.map((c,i)=>{const p=c.pep?'p':'b',v=verdict(c,p);return`<button class="r" data-a="open" data-i="${i}" style="text-align:left"><span>${esc(c.n)}<br><span class="m">${esc(c.r)} · ${c.r==='Europe'?'PEA possible':c.pep?'PEA à vérifier':'hors PEA'}</span></span><span class="m">${v.ok?'À étudier':v.g+' ✓ · '+v.o+' ! · '+v.x+' ✕ · '+(v.total-v.known)+' ?'}</span></button>`}).reverse().join('')}`}
+function fiche(){const c=S.co[cur],v=verdict(c,prof);
+ return`<button data-a="back">← Toutes les actions</button><h1>${esc(c.n)}</h1>
+ <div class="r">${Object.entries(P).map(([k,n])=>`<button data-a="prof" data-k="${k}" class="${k===prof?'p':''}" style="flex:1">${n}</button>`).join('')}</div>
+ <div class="c" data-live="v"><b style="font-size:19px">${v.ok?'« À étudier »':'Pas encore « à étudier »'}</b><p>Règles vérifiées : ${v.known} sur ${v.total}. Ce n’est pas un ordre d’achat.</p></div>
+ ${RULES[prof].map(r=>{const[id,n,key,type,t,help]=r,k=prof+'.'+id,val=value(c,k),src=!typed(c,k)&&auto(c,k)!==undefined?`<div class="m">Rempli automatiquement (SEC, comptes au ${D.co[c.n].info.exercice})</div>`:'';let f='';
+ if(type==='yn')f=`<select data-f="${k}" aria-label="${esc(n)}"><option value="">Je ne sais pas</option><option ${val==='oui'?'selected':''}>oui</option><option ${val==='non'?'selected':''}>non</option></select>`;
+ else if(type==='vision')f=['Le problème','Pourquoi elle','Ce qui prouverait que j’ai tort'].map((q,j)=>`<label>${q}<textarea data-w="${j}">${esc((c.why||[])[j])}</textarea></label>`).join('');
+ else f=`<input data-f="${k}" inputmode="decimal" value="${esc(val)}" aria-label="${esc(n)}" placeholder="Valeur de l’entreprise">`+(help?`<input data-f="${k}.ref" inputmode="decimal" value="${esc(c.v[k+'.ref']??'')}" aria-label="${esc(help)}" placeholder="${esc(help)}">`:'');
+ const th=type==='min'?`seuil : au moins ${t}`:type==='gt'?`seuil : plus de ${t}`:type==='max'?`seuil : ${id==='cap'?'moins de':'au plus'} ${t}`:help?`à comparer à : ${help}`:'';
+ return`<div class="c"><div class="r" style="flex-wrap:nowrap;justify-content:flex-start"><span data-live="d${id}">${dot(light(c,r))}</span><div><b>${key?'★ ':''}${n}</b><div class="m">${th}</div></div></div>${f}${src}</div>`}).join('')}
+ <label class="c">Où as-tu trouvé ces chiffres, et à quelle date ?<textarea data-src="1">${esc(c.src)}</textarea></label>`}
+function alertes(){const a=[];
+ for(const p of S.pos.filter(p=>!p.sell)){const d=p.now?(p.now/p.buy-1)*100:null,c=S.co.find(x=>x.n===p.n);
+  if(p.p==='o'&&d!==null&&d<=-7)a.push(['r',p.n,`${pct(d)} : la règle O’Neil dit de sortir (7 à 8 % de perte).`]);
+  if(p.p==='o'&&d!==null&&d>=20)a.push(['v',p.n,`${pct(d)} : la règle O’Neil dit d’encaisser, sauf perspectives très fortes.`]);
+  if(c){const v=verdict(c,p.p);if(v.red.length)a.push(['r',p.n,'Règle clé au rouge : '+v.red.join(', ')])}
+  const w=p.amt/S.capital*100,max=p.p==='p'?2:10,tot=S.pos.filter(x=>!x.sell&&x.n===p.n).reduce((s,x)=>s+x.amt,0)/S.capital*100;
+  if(tot>max&&!a.some(x=>x[1]===p.n&&x[2].startsWith('Limite')))a.push(['o',p.n,`Limite dépassée : ${tot.toFixed(0)} % du capital, maximum ${max} %.`])}
+ const pk=S.pos.filter(p=>!p.sell&&p.p==='p').reduce((s,p)=>s+p.amt,0)/S.capital*100;
+ if(pk>10)a.push(['o','Poche pépites',`${pk.toFixed(0)} % du capital, maximum 10 %.`]);
+ return`<h1>Alertes</h1><p class="m">Calculées à l’ouverture, d’après tes derniers chiffres. Pas encore de notifications.</p>${a.map(x=>`<div class="c"><div class="r" style="justify-content:flex-start;flex-wrap:nowrap">${dot(x[0])}<div><b>${esc(x[1])}</b><div class="m">${esc(x[2])}</div></div></div></div>`).join('')||'<div class="c">Rien à signaler.</div>'}`}
+function carnet(){const done=S.pr.filter(p=>p.res),won=done.filter(p=>p.res==='g').length,avg=done.length?done.reduce((s,p)=>s+p.conf,0)/done.length:0;
+ return`<h1>Carnet</h1><div class="c"><b>Ta boule de cristal</b><p>${done.length?`${done.length} terminé(s) : ${Math.round(won/done.length*100)} % réussis, pour une confiance moyenne de ${Math.round(avg)} %.`:'Aucun pronostic terminé.'} ${done.length<20?'Trop tôt pour juger : vise 20.':''}</p></div>
+ <div class="c"><label>Ton pronostic<textarea id="t"></textarea></label>${price('Confiance (0 à 100 %)','co')}<label>À vérifier le<input id="d" type="date"></label><button class="p" data-a="pr">Noter</button></div>
+ ${S.pr.map((p,i)=>`<div class="c"><span class="m">${p.res==='g'?'GAGNÉ':p.res==='p'?'PERDU':'EN COURS'} · ${esc(p.date)} · confiance ${p.conf} %</span><b>${esc(p.t)}</b>${p.res?'':`<div class="r"><button data-a="res" data-i="${i}" data-k="g" style="flex:1">Gagné</button><button data-a="res" data-i="${i}" data-k="p" style="flex:1">Perdu</button></div>`}</div>`).reverse().join('')}`}
+const status=()=>!loaded?'Chargement des chiffres…':D.erreurs.reglage?esc(D.erreurs.reglage):D.maj?`Comptes automatiques : ${Object.keys(D.co).length} actions sur 13, relevés le ${new Date(D.maj).toLocaleDateString('fr-FR')}.`+(Object.keys(D.erreurs).length?' En échec : '+esc(Object.keys(D.erreurs).join(', ')):''):'Chiffres automatiques indisponibles.';
+const V={match,actions,alertes,carnet};
+function render(){$('#app').innerHTML=(saveOk?'':'<p class="c w">Ce navigateur ne garde pas les données.</p>')+(msg?`<p class="c w" role="status">${esc(msg)}</p>`:'')+V[tab]();
+ $('#nav').innerHTML=Object.entries({match:'Match',actions:'Actions',alertes:'Alertes',carnet:'Carnet'}).map(([k,n])=>`<a href="#${k}" class="${k===tab?'on':''}">${n}</a>`).join('')}
+const go=()=>{const h=location.hash.slice(1);tab=V[h]?h:'match';cur=null;msg='';render();scrollTo(0,0)};
+addEventListener('hashchange',go);
+addEventListener('change',e=>{const t=e.target,c=cur!==null?S.co[cur]:null,id=t.id||'';
+ if(t.dataset.f)c.v[t.dataset.f]=t.value;else if(t.dataset.w){c.why=c.why||['','',''];c.why[t.dataset.w]=t.value}else if(t.dataset.src)c.src=t.value;
+ else if(id==='etf')S.etf=num(t.value);else if(id==='cap')S.capital=num(t.value)||S.capital;else if(id.startsWith('now'))S.pos[id.slice(3)].now=num(t.value);else return;
+ save();live()});
+function live(){const d=document.createElement('div');d.innerHTML=V[tab]();document.querySelectorAll('#app [data-live]').forEach(el=>{const n=d.querySelector(`[data-live="${el.dataset.live}"]`);if(!n)return;if(el.tagName==='TEXTAREA')el.value=n.value;else el.innerHTML=n.innerHTML})}
+addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const{a,i,k}=b.dataset,val=id=>($('#'+id)||{}).value?.trim()||'';msg='';let top=false;
+ if(a==='open'){cur=+i;prof=S.co[cur].pep?'p':'b';top=true}else if(a==='back'){cur=null;top=true}else if(a==='prof')prof=k;
+ else if(a==='add'){const n=val('pn'),why=[val('w0'),val('w1'),val('w2')];if(!n||why.some(x=>!x)){b.textContent='Remplis le nom et les 3 phrases';return}if(S.co.some(c=>c.n.toLowerCase()===n.toLowerCase())){b.textContent='Ce nom existe déjà';return}S.co.push({n,r:'Ajoutée par moi',pep:true,why,v:{}});msg='Pépite enregistrée.';top=true}
+ else if(a==='buy'){const amt=num(val('ba')),buy=num(val('bc'));if(!(amt>0&&buy>0&&S.etf>0)){b.textContent='Il faut montant, cours et cours de l’ETF';return}S.pos.push({n:val('bn'),p:val('bp'),amt,buy,now:buy,etfBuy:S.etf})}
+ else if(a==='sell'){const p=S.pos[i];if(!(p.now>0&&S.etf>0))return;p.sell=p.now;p.etfSell=S.etf}
+ else if(a==='pr'){const t=val('t'),conf=num(val('co')),date=val('d');if(!t||conf===null||conf<0||conf>100||!date){b.textContent='Texte, confiance et date';return}S.pr.push({t,conf,date})}
+ else if(a==='res')S.pr[i].res=k;
+ else if(a==='imp'){try{const x=JSON.parse(val('bk'));if(!Array.isArray(x.co)||!Array.isArray(x.pos)||!Array.isArray(x.pr))throw 0;S=x;msg='Sauvegarde restaurée.'}catch(_){msg='Texte illisible : rien n’a changé.'}top=true}
+ else return;
+ save();const y=scrollY;render();scrollTo(0,top?0:y)});
+go();
+fetch('data.json',{cache:'no-store'}).then(r=>r.json()).then(x=>{D=x}).catch(()=>{}).finally(()=>{loaded=true;render()});
+</script></body></html>
