@@ -2,19 +2,24 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { liste } from './denicheuse.mjs';
 export const SEUIL = 5;
+// Un titre d'actu ne doit pouvoir notifier personne d'autre
+export const sansMention = t => t.replaceAll('@', '(at)');
 
 // Vrai si le cours est frais (marché ouvert), en forte hausse, et pas déjà signalé aujourd'hui
 export const aSignaler = (cours, dejaVu, maintenant) =>
   !dejaVu && cours?.dp >= SEUIL && cours.c > 0 && maintenant / 1000 - cours.t < 1800;
 
 async function main() {
-  const { FINNHUB_KEY: cle, NTFY_TOPIC: sujet } = process.env;
-  if (!cle || !sujet) return console.log('Pas encore réglé : il manque FINNHUB_KEY ou NTFY_TOPIC dans les secrets GitHub.');
-  const notifier = async (title, message, click) => {
-    const r = await fetch('https://ntfy.sh/', { method: 'POST', body: JSON.stringify({ topic: sujet, title, message, click }) });
-    if (!r.ok) throw new Error('ntfy répond ' + r.status);
+  const { FINNHUB_KEY: cle, GITHUB_TOKEN: jeton, GITHUB_REPOSITORY: depot, GITHUB_REPOSITORY_OWNER: moi } = process.env;
+  // La notification est une « issue » GitHub qui te mentionne : l'appli GitHub du téléphone sonne
+  const notifier = async (title, message, lien) => {
+    const r = await fetch(`https://api.github.com/repos/${depot}/issues`, { method: 'POST',
+      headers: { Authorization: `Bearer ${jeton}`, Accept: 'application/vnd.github+json' },
+      body: JSON.stringify({ title, body: `@${moi}\n\n${sansMention(message)}${lien?.startsWith('https://') ? '\n\n' + lien : ''}` }) });
+    if (!r.ok) throw new Error('GitHub répond ' + r.status);
   };
   if (process.env.ESSAI === 'true') return notifier('Essai du guetteur', 'Les notifications arrivent bien.');
+  if (!cle) return console.log('Pas encore réglé : il manque FINNHUB_KEY dans les secrets GitHub.');
   const maintenant = Date.now(), jour = new Date(maintenant).toISOString().slice(0, 10);
   let etat = {};
   try { etat = JSON.parse(await readFile('etat.json', 'utf8')); } catch {}

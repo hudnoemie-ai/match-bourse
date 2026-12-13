@@ -10,6 +10,7 @@ on:
         default: true
 permissions:
   contents: read
+  issues: write
 concurrency:
   group: guetteur
 jobs:
@@ -29,5 +30,5 @@ jobs:
         env:
           SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
           FINNHUB_KEY: ${{ secrets.FINNHUB_KEY }}
-          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          GITHUB_TOKEN: ${{ github.token }}
           ESSAI: ${{ inputs.essai }}
