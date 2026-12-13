@@ -1,14 +1,31 @@
 import { LISTE, lireCSV, positions, tendance, idees, sortie, noter } from './logic.js';
+import { synchroniser } from './sync.js';
 const lire = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 let gardable = true;
 const garder = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { gardable = false; } };
 let cle = lire('mb-cle', ''), port = lire('mb-port', null), manuel = lire('mb-prix', {}),
-  cours = lire('mb-cours', { jour: '', series: {} }), journal = lire('mb-journal', []), comptes = {}, etat = '', occupe = false;
+  cours = lire('mb-cours', { jour: '', series: {} }), journal = lire('mb-journal', []), sync = lire('mb-sync', null), maj = lire('mb-maj', 0), msgSync = '', enSync = false, comptes = {}, etat = '', occupe = false;
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const eur = x => x.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
 const pct = x => (x >= 0 ? '+' : '') + x.toFixed(1).replace('.', ',') + ' %';
+const change = () => { maj = Date.now(); garder('mb-maj', maj); };
+async function syncer() {
+  if (!sync || enSync) return;
+  enSync = true; msgSync = 'Synchro en cours…'; dessiner();
+  try {
+    const avant = maj;
+    const x = await synchroniser(sync, { maj, cle, port, manuel, journal });
+    if (maj === avant) {
+      ({ maj, cle = '', port = null, manuel = {}, journal = [] } = x);
+      garder('mb-maj', maj); garder('mb-cle', cle); garder('mb-port', port); garder('mb-prix', manuel); garder('mb-journal', journal);
+    }
+    msgSync = 'Synchronisé à ' + new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + '.';
+  } catch (e) { msgSync = 'Synchro impossible : ' + e.message; }
+  enSync = false; dessiner();
+  if (Object.keys(comptes).length) actualiser();
+}
 const jour = () => new Date().toLocaleDateString('sv');
 const SYMBOLES = [...LISTE.map(x => x[1]), 'SPY', 'EUR/USD'];
 const symDe = isin => LISTE.find(x => x[2] === isin)?.[1];
@@ -27,6 +44,7 @@ async function actualiser() {
   if (cours.jour !== jour()) cours = { jour: jour(), series: {} };
   occupe = true;
   const reste = SYMBOLES.filter(s => !cours.series[s]);
+  const nouveaux = reste.length > 0; // sans ça, synchro et cours se relanceraient sans fin
   let fait = SYMBOLES.length - reste.length, essais = 0;
   while (reste.length) {
     etat = `Je relève les cours : ${fait} sur ${SYMBOLES.length}. Environ 1 minute la première fois du jour.`; dessiner();
@@ -38,7 +56,7 @@ async function actualiser() {
     }
   }
   journal = noter(journal, idees(cours.series, comptes, cours.series.SPY), cours.series); garder('mb-journal', journal);
-  etat = ''; occupe = false; dessiner();
+  etat = ''; occupe = false; dessiner(); if (nouveaux) syncer();
 }
 
 function lignes() {
@@ -51,7 +69,7 @@ function lignes() {
 }
 
 function dessiner() {
-  if (document.activeElement?.matches('input[data-prix], #cle')) return;
+  if (document.activeElement?.matches('input[data-prix], #cle, #jeton, #mdp')) return;
   const L = lignes(), connues = L.filter(l => l.prix != null);
   const valeur = connues.reduce((s, l) => s + l.prix * l.n, 0), cout = connues.reduce((s, l) => s + l.cout, 0);
   const pret = cle && SYMBOLES.every(s => cours.series[s]);
@@ -64,7 +82,7 @@ function dessiner() {
   ${gardable ? '' : '<p class="c">Ce navigateur ne garde pas les données.</p>'}
   <div class="c argent"><span class="m">Mon argent placé</span>
    <span class="big">${connues.length ? eur(valeur) : '—'}</span>
-   <span>${connues.length ? `${valeur >= cout ? '+' : ''}${eur(valeur - cout)} depuis l’achat (${pct((valeur / cout - 1) * 100)})` : port ? 'Indique les cours plus bas.' : 'Importe ton fichier Trade Republic.'}</span>
+   <span>${connues.length ? `${valeur >= cout ? '+' : ''}${eur(valeur - cout)} depuis l’achat (${pct((valeur / cout - 1) * 100)})` : port ? (L.length ? 'Indique les cours plus bas.' : 'Aucune action détenue dans ton fichier.') : 'Importe ton fichier Trade Republic.'}</span>
    ${connues.length < L.length ? `<span class="m">${L.length - connues.length} ligne(s) sans cours, non comptée(s).</span>` : ''}</div>
 
   <h2>Aujourd’hui</h2>
@@ -80,26 +98,45 @@ function dessiner() {
   <p class="m" style="text-align:center">Mes anciens conseils : ${g} gagné(s), ${clos.length - g} perdu(s), ${journal.length - clos.length} en cours</p>
   <input type="file" id="csv" class="fichier" accept=".csv,text/csv"><label for="csv" class="btn">Importer mon fichier CSV</label>
   <p class="m" style="text-align:center">Le fichier reste sur ton appareil. Les ordres se passent dans Trade Republic.${port ? ` Dernier import : ${esc(port.date)}.` : ''}</p>
+  <details ${!sync && msgSync ? 'open' : ''}><summary>Synchro entre mes appareils</summary><div class="c">
+   ${sync ? `<p class="m" role="status">${esc(msgSync)}</p><button data-a="sync">Synchroniser maintenant</button><button data-a="desync">Arrêter la synchro sur cet appareil</button>`
+    : `<p class="m">Même jeton et même mot de passe sur chaque appareil. <a href="https://github.com/settings/tokens/new?scopes=gist&amp;description=match-bourse" target="_blank" rel="noopener">Créer mon jeton GitHub</a> (case « gist » seulement).</p>
+    <input id="jeton" type="password" autocomplete="off" aria-label="Jeton GitHub" placeholder="Jeton GitHub">
+    <input id="mdp" type="password" autocomplete="off" aria-label="Mot de passe de synchro" placeholder="Mot de passe (12 caractères ou plus)">
+    ${msgSync ? `<p role="alert">${esc(msgSync)}</p>` : ''}<button data-a="relier">Activer la synchro</button>`}
+  </div></details>
   <details><summary>Comment je décide</summary><div class="c m"><p>ACHETER : bénéfice par action du trimestre en hausse d’au moins 18 %, ROE d’au moins 17 %, cours au-dessus de ses moyennes, à moins de 10 % de son record annuel, et marché américain pas en baisse. 3 idées maximum.</p><p>VENDRE : le cours passe 8 % sous ton achat, ou 8 % sous son plus haut depuis.</p><p>Actions suivies : ${LISTE.map(x => x[0]).join(', ')}.</p><p>Ce sont des règles automatiques, pas un conseil d’investissement.</p></div></details>
   ${cle ? '<button data-a="oubli">Changer ma clé</button>' : ''}${port ? '<button data-a="efface">Effacer mon portefeuille</button>' : ''}`;
 }
 
 addEventListener('click', e => {
   const a = e.target.closest('button')?.dataset.a;
-  if (a === 'cle') { const v = $('#cle').value.trim(); if (!v) return; cle = v; garder('mb-cle', cle); e.target.blur(); dessiner(); actualiser(); }
-  if (a === 'oubli') { cle = ''; garder('mb-cle', ''); etat = ''; dessiner(); }
-  if (a === 'efface') { port = null; manuel = {}; garder('mb-port', null); garder('mb-prix', {}); dessiner(); }
+  if (a === 'cle') { const v = $('#cle').value.trim(); if (!v) return; cle = v; garder('mb-cle', cle); change(); e.target.blur(); dessiner(); actualiser(); syncer(); }
+  if (a === 'relier') {
+    const jeton = $('#jeton').value.trim(), mdp = $('#mdp').value;
+    e.target.blur();
+    if (!jeton || mdp.length < 12) { msgSync = 'Il faut le jeton et un mot de passe de 12 caractères ou plus.'; dessiner(); return; }
+    sync = { jeton, mdp }; garder('mb-sync', sync);
+    if (!maj && (cle || port)) change();
+    syncer();
+  }
+  if (a === 'sync') syncer();
+  if (a === 'desync') { sync = null; msgSync = ''; garder('mb-sync', null); dessiner(); }
+  if (a === 'oubli') { cle = ''; garder('mb-cle', ''); change(); etat = ''; dessiner(); }
+  if (a === 'efface') { port = null; manuel = {}; garder('mb-port', null); garder('mb-prix', {}); change(); dessiner(); syncer(); }
 });
 addEventListener('change', async e => {
   const t = e.target;
   if (t.id === 'csv' && t.files[0]) {
-    try { port = { ...positions(lireCSV(await t.files[0].text())), date: new Date().toLocaleDateString('fr-FR') }; garder('mb-port', port); etat = ''; }
+    try { port = { ...positions(lireCSV(await t.files[0].text())), date: new Date().toLocaleDateString('fr-FR') }; garder('mb-port', port); change(); etat = ''; syncer(); }
     catch (x) { etat = x.message; }
     dessiner();
   }
-  if (t.dataset.prix) { const n = Number(t.value.replace(',', '.').replace(/\s/g, '')); if (n > 0) manuel[t.dataset.prix] = n; else delete manuel[t.dataset.prix]; garder('mb-prix', manuel); t.blur(); dessiner(); }
+  if (t.dataset.prix) { const n = Number(t.value.replace(',', '.').replace(/\s/g, '')); if (n > 0) manuel[t.dataset.prix] = n; else delete manuel[t.dataset.prix]; garder('mb-prix', manuel); change(); t.blur(); dessiner(); syncer(); }
 });
 dessiner();
+syncer();
+addEventListener('visibilitychange', () => { if (!document.hidden) syncer(); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 fetch('data.json', { cache: 'no-store' }).then(r => r.json()).then(d => { comptes = d.co; }).catch(() => { etat = 'Comptes des entreprises indisponibles : pas d’idée d’achat.'; })
   .finally(() => { dessiner(); if (Object.keys(comptes).length) actualiser(); });
