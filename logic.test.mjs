@@ -22,7 +22,7 @@ test('stop : fixe puis suiveur, et alerte de vente', () => {
   const l = { n: 2, cout: 200, depuis: '2026-01-01' };
   assert.equal(sortie(l, 100).stop, 92);
   assert.equal(sortie(l, 91).vendre, true);
-  const s = sortie(l, 120, [{ d: '2026-01-05', c: 150 }, { d: '2026-01-06', c: 120 }]);
+  const s = sortie(l, 120, [{ d: '2027-01-05', c: 150 }, { d: '2027-01-06', c: 120 }]);
   assert.equal(s.stop, 138);
   assert.equal(s.vendre, true);
 });
@@ -40,4 +40,12 @@ test('journal : perdu, gagné, pas de doublon', () => {
   const r = noter(j, [{ sym: 'C', prix: 1, date: '2026-01-02' }], { A: [{ d: '2026-01-02', c: 91 }], B: [{ d: '2026-01-02', c: 121 }] });
   assert.deepEqual(r.map(x => x.res), ['perdu', 'gagné', undefined]);
   assert.equal(noter(r, [{ sym: 'C', prix: 2, date: '2026-01-03' }], {}).length, 3);
+});
+test('stop : les sommets d’avant le suivi ne comptent pas, aucun stop sur un ETF', () => {
+  const l = { nom: 'Apple', n: 2, cout: 200, depuis: '2026-01-01' };
+  const s = sortie(l, 95, [{ d: '2026-05-01', c: 200 }, { d: '2026-12-11', c: 95 }]);
+  assert.equal(s.stop, 92);
+  assert.equal(s.vendre, false);
+  assert.equal(sortie({ ...l, fonds: true }, 10).vendre, false);
+  assert.equal(sortie({ ...l, nom: 'FTSE All-World USD (Acc)' }, 10).stop, null);
 });

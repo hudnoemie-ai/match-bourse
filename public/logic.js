@@ -1,5 +1,7 @@
 // Calculs purs : utilisés par la page et par les tests
 export const STOP = 0.08;
+// Le stop suiveur ne regarde pas les sommets d'avant cette date : aucun stop n'était posé
+export const SUIVI = '2026-12-13';
 // Actions suivies (offre gratuite Twelve Data : bourses américaines)
 export const LISTE = [
   ['Microsoft', 'MSFT', 'US5949181045'], ['Apple', 'AAPL', 'US0378331005'], ['Alphabet', 'GOOGL', 'US02079K3059'],
@@ -35,6 +37,7 @@ export function positions(rows) {
     const n = Math.abs(Number(r.shares));
     if (!r.symbol || !n || r.category === 'CASH') continue;
     const x = p.get(r.symbol) || { isin: r.symbol, nom: r.name || r.symbol, n: 0, cout: 0, depuis: r.datetime.slice(0, 10) };
+    if (r.asset_class === 'FUND') x.fonds = true;
     if (r.type === 'BUY') {
       if (x.n < 1e-9) x.depuis = r.datetime.slice(0, 10);
       x.n += n; x.cout += Math.abs(Number(r.amount)) + Math.abs(Number(r.fee) || 0);
@@ -70,9 +73,11 @@ export function idees(series, comptes, marche) {
 // Stop : 8 % sous le prix d'achat, puis il monte avec le cours (jamais l'inverse)
 export function sortie(ligne, prixEUR, serie) {
   const achat = ligne.cout / ligne.n;
+  // Fonds (ETF) : pas de règle de vente. Le nom sert pour les imports déjà enregistrés.
+  if (ligne.fonds ?? /\((Acc|Dist)\)/.test(ligne.nom)) return { achat, stop: null, vendre: false, suit: false };
   let sommet = Math.max(achat, prixEUR ?? 0);
   if (serie?.length && prixEUR) {
-    const apres = serie.filter(x => x.d >= ligne.depuis).map(x => x.c);
+    const apres = serie.filter(x => x.d >= ligne.depuis && x.d >= SUIVI).map(x => x.c);
     if (apres.length) sommet = Math.max(sommet, Math.max(...apres) / serie.at(-1).c * prixEUR);
   }
   const stop = sommet * (1 - STOP);
