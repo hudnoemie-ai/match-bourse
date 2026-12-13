@@ -1,10 +1,12 @@
 // Repère des petites entreprises américaines cotées dont les ventes grimpent (comptes SEC)
 const REV = ['RevenueFromContractWithCustomerExcludingAssessedTax', 'Revenues'];
 
-export function choisir({ cotees, flottant, ventes, ventesAvant, ventesT2, ventesT2Avant, profits }) {
+export function choisir({ cotees, flottant, ventes, ventesAvant, ventesT2, ventesT2Avant, profits, survaleur = new Map(), survaleurAvant = new Map() }) {
   return cotees.flatMap(({ cik, nom, ticker }) => {
     const f = flottant.get(cik), a = ventes.get(cik), b = ventesAvant.get(cik), c = ventesT2.get(cik), d = ventesT2Avant.get(cik), p = profits.get(cik);
     if (!(f >= 1e8 && f <= 2e9) || !(a >= 15e6) || !(b >= 1e7) || !(d > 0) || !(p > 0)) return [];
+    // Survaleur en forte hausse = entreprise rachetée : la croissance est achetée, on écarte
+    if ((survaleur.get(cik) || 0) - (survaleurAvant.get(cik) || 0) > a * 0.1) return [];
     const g = (a / b - 1) * 100, g2 = (c / d - 1) * 100, marge = p / a * 100;
     // Au-delà : rachat d'entreprise ou gain exceptionnel plutôt que vraie croissance
     if (!(g >= 30 && g <= 200) || !(g2 >= 20) || marge > 50) return [];
@@ -12,7 +14,7 @@ export function choisir({ cotees, flottant, ventes, ventesAvant, ventesT2, vente
   }).sort((x, y) => (y.croissance + y.avant) - (x.croissance + x.avant)).slice(0, 30);
 }
 
-async function main() {
+export async function liste() {
   const contact = process.env.SEC_CONTACT;
   if (!contact) throw new Error('Il manque le secret SEC_CONTACT dans GitHub.');
   const get = async (url, vide) => {
@@ -39,7 +41,8 @@ async function main() {
     for (const x of await frame('EntityPublicFloat', p, 'dei')) flottant.set(x.cik, x.val);
   const donnees = { cotees, flottant, ventes: await carte(REV, 'CY2026Q3'), ventesAvant: await carte(REV, 'CY2025Q3'),
     ventesT2: await carte(REV, 'CY2026Q2'), ventesT2Avant: await carte(REV, 'CY2025Q2'), profits: await carte(['NetIncomeLoss'], 'CY2026Q3') };
-  console.log('TAILLES', cotees.length, flottant.size, donnees.ventes.size, donnees.ventesAvant.size, donnees.profits.size);
-  console.log('LISTE ' + JSON.stringify(choisir(donnees)));
+  donnees.survaleur = await carte(['Goodwill'], 'CY2026Q3I');
+  donnees.survaleurAvant = await carte(['Goodwill'], 'CY2025Q3I');
+  return choisir(donnees);
 }
-if (process.argv[1]?.endsWith('denicheuse.mjs')) await main();
+if (process.argv[1]?.endsWith('denicheuse.mjs')) console.log('LISTE ' + JSON.stringify(await liste()));

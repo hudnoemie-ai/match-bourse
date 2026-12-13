@@ -1,0 +1,33 @@
+name: Guetteur
+on:
+  schedule:
+    - cron: '7,22,37,52 13-21 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      essai:
+        description: Envoyer seulement une notification d'essai
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: guetteur
+jobs:
+  guet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/cache@v4
+        with:
+          path: etat.json
+          key: guet-${{ github.run_id }}
+          restore-keys: guet-
+      - run: node guetteur.mjs
+        env:
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+          FINNHUB_KEY: ${{ secrets.FINNHUB_KEY }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          ESSAI: ${{ inputs.essai }}
