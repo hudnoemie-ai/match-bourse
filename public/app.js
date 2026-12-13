@@ -1,5 +1,7 @@
 import { LISTE, AUTRES, lireCSV, positions, tendance, idees, sortie, noter } from './logic.js';
 import { synchroniser } from './sync.js';
+import { classer } from './avis.js';
+let onglet = 'argent', veille = null;
 const lire = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 let gardable = true;
 const garder = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { gardable = false; } };
@@ -82,7 +84,10 @@ function dessiner() {
   const ventes = L.filter(l => l.vendre);
   const clos = journal.filter(x => x.res), g = clos.filter(x => x.res === 'gagné').length;
 
-  $('#app').innerHTML = `<h1>Match Bourse</h1>
+  const haut = `<h1>Match Bourse</h1><nav class="onglets">${[['argent', 'Mon argent'], ['veille', 'À surveiller']].map(([k, t]) => `<button data-o="${k}" aria-pressed="${onglet === k}">${t}</button>`).join('')}</nav>`;
+  if (onglet === 'veille') { $('#app').innerHTML = haut + surveillance(); return; }
+
+  $('#app').innerHTML = `${haut}
   ${gardable ? '' : '<p class="c">Ce navigateur ne garde pas les données.</p>'}
   <div class="c argent"><span class="m">Mon argent placé</span>
    <span class="big">${connues.length ? eur(valeur) : '—'}</span>
@@ -113,7 +118,16 @@ function dessiner() {
   ${cle ? '<button data-a="oubli">Changer ma clé</button>' : ''}${port ? '<button data-a="efface">Effacer mon portefeuille</button>' : ''}`;
 }
 
+function surveillance() {
+  if (!veille) return '<p class="c">La liste n’est pas disponible pour l’instant. Réessaie plus tard.</p>';
+  return `<p class="m">${veille.liste.length} entreprises en forte croissance. Le guetteur te prévient si l’une monte d’au moins 5 % dans la journée. Liste du ${new Date(veille.date).toLocaleDateString('fr-FR')}.</p>
+  <p class="m">Ce n’est pas une liste d’achats.</p>
+  ${classer(veille.liste).map(e => `<div class="c s ${e.couleur}"><div class="r"><b>${esc(e.nom)}</b><span class="m">${esc(e.ticker)}</span></div><span>${esc(e.avis)}</span><span class="m">Ventes +${Number(e.croissance)} % sur un an · bénéfice ${Number(e.marge)} % des ventes</span></div>`).join('')}`;
+}
+
 addEventListener('click', e => {
+  const o = e.target.closest('button')?.dataset.o;
+  if (o) { onglet = o; e.target.blur(); dessiner(); scrollTo(0, 0); return; }
   const a = e.target.closest('button')?.dataset.a;
   if (a === 'cle') { const v = $('#cle').value.trim(); if (!v) return; cle = v; garder('mb-cle', cle); change(); e.target.blur(); dessiner(); actualiser(); syncer(); }
   if (a === 'relier') {
@@ -142,5 +156,6 @@ dessiner();
 syncer();
 addEventListener('visibilitychange', () => { if (!document.hidden) syncer(); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+fetch('surveille.json', { cache: 'no-store' }).then(r => r.json()).then(d => { veille = d; dessiner(); }).catch(() => {});
 fetch('data.json', { cache: 'no-store' }).then(r => r.json()).then(d => { comptes = d.co; }).catch(() => { etat = 'Comptes des entreprises indisponibles : pas d’idée d’achat.'; })
   .finally(() => { dessiner(); if (Object.keys(comptes).length) actualiser(); });

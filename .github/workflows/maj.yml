@@ -25,6 +25,10 @@ jobs:
       - run: node robot.mjs
         env:
           SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+      - run: node surveiller.mjs
+        continue-on-error: true
+        env:
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
