@@ -10,6 +10,11 @@ export const LISTE = [
   ['Texas Instruments', 'TXN', 'US8825081040'],
 ];
 
+// Cours seulement (pas d'idées d'achat) : cotations de New York, une action pour une action
+export const AUTRES = {
+  US88160R1014: 'TSLA', NL0010273215: 'ASML', NL0000226223: 'STM', DK0062498333: 'NVO',
+};
+
 export function lireCSV(texte) {
   const lignes = [];
   let l = [], c = '', q = false;

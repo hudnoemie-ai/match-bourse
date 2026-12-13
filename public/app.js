@@ -1,4 +1,4 @@
-import { LISTE, lireCSV, positions, tendance, idees, sortie, noter } from './logic.js';
+import { LISTE, AUTRES, lireCSV, positions, tendance, idees, sortie, noter } from './logic.js';
 import { synchroniser } from './sync.js';
 const lire = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 let gardable = true;
@@ -28,7 +28,8 @@ async function syncer() {
 }
 const jour = () => new Date().toLocaleDateString('sv');
 const SYMBOLES = [...LISTE.map(x => x[1]), 'SPY', 'EUR/USD'];
-const symDe = isin => LISTE.find(x => x[2] === isin)?.[1];
+const symDe = isin => LISTE.find(x => x[2] === isin)?.[1] ?? AUTRES[isin];
+const detenus = () => (port?.lignes || []).map(l => AUTRES[l.isin]).filter(Boolean);
 const enEUR = usd => { const fx = cours.series['EUR/USD']?.at(-1)?.c; return fx ? usd / fx : null; };
 
 async function chercher(sym) {
@@ -43,15 +44,18 @@ async function actualiser() {
   if (!cle || occupe) return;
   if (cours.jour !== jour()) cours = { jour: jour(), series: {} };
   occupe = true;
-  const reste = SYMBOLES.filter(s => !cours.series[s]);
+  const voulus = [...SYMBOLES, ...detenus()];
+  const reste = voulus.filter(s => !cours.series[s]);
   const nouveaux = reste.length > 0; // sans ça, synchro et cours se relanceraient sans fin
-  let fait = SYMBOLES.length - reste.length, essais = 0;
+  let fait = voulus.length - reste.length, essais = 0;
   while (reste.length) {
-    etat = `Je relève les cours : ${fait} sur ${SYMBOLES.length}. Environ 1 minute la première fois du jour.`; dessiner();
+    etat = `Je relève les cours : ${fait} sur ${voulus.length}. Environ 2 minutes la première fois du jour.`; dessiner();
     try {
       cours.series[reste[0]] = await chercher(reste[0]); reste.shift(); fait++; essais = 0; garder('mb-cours', cours);
     } catch (e) {
       if (e.code === 429 && essais++ < 3) { await attendre(62000); continue; } // limite de 8 par minute
+      // Action non couverte par la clé : on la laisse à la main, sans bloquer les autres
+      if ([400, 403, 404].includes(e.code) && !SYMBOLES.includes(reste[0])) { cours.series[reste.shift()] = []; fait++; garder('mb-cours', cours); continue; }
       etat = 'Cours indisponibles : ' + e.message; occupe = false; dessiner(); return;
     }
   }
@@ -62,7 +66,7 @@ async function actualiser() {
 function lignes() {
   return (port?.lignes || []).map(l => {
     const sym = symDe(l.isin), serie = sym && cours.series[sym];
-    const auto = serie ? enEUR(serie.at(-1).c) : null;
+    const auto = serie?.length ? enEUR(serie.at(-1).c) : null;
     const prix = auto ?? manuel[l.isin] ?? null;
     return { ...l, auto: auto != null, prix, ...sortie(l, prix, serie) };
   });
@@ -128,7 +132,7 @@ addEventListener('click', e => {
 addEventListener('change', async e => {
   const t = e.target;
   if (t.id === 'csv' && t.files[0]) {
-    try { port = { ...positions(lireCSV(await t.files[0].text())), date: new Date().toLocaleDateString('fr-FR') }; garder('mb-port', port); change(); etat = ''; syncer(); }
+    try { port = { ...positions(lireCSV(await t.files[0].text())), date: new Date().toLocaleDateString('fr-FR') }; garder('mb-port', port); change(); etat = ''; syncer(); actualiser(); }
     catch (x) { etat = x.message; }
     dessiner();
   }
